@@ -6,19 +6,15 @@ import { useAuth } from '@/contexts/AuthContext'
 import { useViewAs } from '@/contexts/ViewAsContext'
 import { Layout } from '@/components/layout/Layout'
 import { DrawerLead } from '@/components/pipeline/DrawerLead'
+import { ModalPresenca } from '@/components/pipeline/ModalPresenca'
+import { QuadroKanban } from '@/components/pipeline/QuadroKanban'
 import { cn, getTipoBadgeColor, getTipoLabel } from '@/lib/utils'
-import { calcularSLAFase, formatarSLALabel, FASE_LABELS, SUBETAPA_LABELS } from '@/lib/pipeline'
-import type { Contact, FasePipeline } from '@/types/database'
+import { calcularSLAFase, formatarSLALabel, FASE_LABELS } from '@/lib/pipeline'
+import { COLUNAS_JORNADA, aulasSemRegistro, camposParaColunaJornada, colunaJornada } from '@/lib/quadro'
+import type { Contact } from '@/types/database'
 
 type Filter   = 'todos' | 'ativos' | 'sla_vencido' | 'sem_resposta'
 type ViewMode = 'kanban' | 'lista'
-
-const FASES_KANBAN: { key: FasePipeline; label: string; accent: string }[] = [
-  { key: 'CONTATO_INICIAL', label: 'Contato Inicial', accent: 'border-blue-500/40 text-blue-400' },
-  { key: 'QUALIFICACAO',    label: 'Qualificação',    accent: 'border-purple-500/40 text-purple-400' },
-  { key: 'AULAS',           label: 'Aulas',           accent: 'border-yellow-500/40 text-yellow-400' },
-  { key: 'POS_AULA',        label: 'Pós-Aula',        accent: 'border-menta-light/40 text-menta-light' },
-]
 
 function IconList() {
   return (
@@ -41,46 +37,6 @@ function IconKanban() {
   )
 }
 
-function KanbanCard({ contact, onClick }: { contact: Contact; onClick: (c: Contact) => void }) {
-  const sla = calcularSLAFase(contact)
-  const subetapa = contact.subetapa_qualificacao ?? contact.subetapa_contato ?? contact.subetapa_encaminhamento ?? contact.subetapa_batismo
-  const subLabel = subetapa ? (SUBETAPA_LABELS[subetapa] ?? subetapa) : null
-
-  return (
-    <button
-      onClick={() => onClick(contact)}
-      className={cn(
-        'w-full text-left bg-card border rounded-xl p-3 transition-all hover:border-menta-light/30 hover:bg-muted/10 space-y-2',
-        sla === 'over' ? 'border-red-500/30 bg-red-500/5' : 'border-border',
-      )}
-    >
-      <div className="flex items-start gap-2">
-        <div className={cn(
-          'w-2 h-2 rounded-full flex-shrink-0 mt-1',
-          sla === 'over' ? 'bg-red-500' : sla === 'warn' ? 'bg-yellow-400' : 'bg-menta-light',
-        )} />
-        <div className="flex-1 min-w-0">
-          <p className="text-sm font-medium text-offwhite truncate">{contact.nome}</p>
-          {subLabel && (
-            <p className="text-xs text-muted-foreground font-medium mt-0.5 truncate">{subLabel}</p>
-          )}
-        </div>
-      </div>
-      <div className="flex items-center gap-1.5 flex-wrap">
-        <span className={cn('text-[9px] px-1.5 py-0.5 rounded-full font-medium', getTipoBadgeColor(contact.tipo))}>
-          {getTipoLabel(contact.tipo)}
-        </span>
-        {sla === 'over' && (
-          <span className="text-[9px] px-1.5 py-0.5 rounded-full font-medium bg-red-500/15 text-red-400">SLA vencido</span>
-        )}
-        {contact.inscricao_confirmada && (
-          <span className="text-[9px] px-1.5 py-0.5 rounded-full font-medium bg-menta-light/15 text-menta-light border border-menta-light/20">Inscrita</span>
-        )}
-      </div>
-    </button>
-  )
-}
-
 export default function MeusContatos() {
   const { profile } = useAuth()
   const { viewingAs, clearViewingAs } = useViewAs()
@@ -90,6 +46,7 @@ export default function MeusContatos() {
   const [filter, setFilter]         = useState<Filter>('ativos')
   const [viewMode, setViewMode]     = useState<ViewMode>('kanban')
   const [drawerContact, setDrawerContact] = useState<Contact | null>(null)
+  const [modalPresenca, setModalPresenca] = useState<{ contact: Contact; aula: 1 | 2 | 3 | 4 } | null>(null)
 
   useEffect(() => {
     const saved = localStorage.getItem('voluntario-view-mode') as ViewMode | null
@@ -127,6 +84,10 @@ export default function MeusContatos() {
              : true
     return ms && mf
   }) ?? []
+
+  // Quadro: as mesmas colunas da Jornada que o líder vê, só com as vidas desta pessoa.
+  const vidasQuadro = contacts?.filter(c => c.status === 'ativo') ?? []
+  const recarregar = () => qc.invalidateQueries({ queryKey: ['meus-contatos', targetId] })
 
   const vencidos = contacts?.filter(c => calcularSLAFase(c) === 'over') ?? []
   const ativos   = contacts?.filter(c => c.status === 'ativo').length ?? 0
@@ -197,8 +158,13 @@ export default function MeusContatos() {
       {/* Cabeçalho com toggle de view */}
       <div className="flex items-center justify-between mb-3">
         <div>
-          <p className="text-sm font-medium text-offwhite">Olá, {profile?.nome?.split(' ')[0]}</p>
-          <p className="text-xs text-muted-foreground mt-0.5">{ativos} de {max} contatos ativos</p>
+          <p className="text-sm font-medium text-offwhite">
+            {viewingAs ? viewingAs.nome.split(' ')[0] : `Olá, ${profile?.nome?.split(' ')[0] ?? ''}`}
+          </p>
+          {/* Em "ver como" não temos o limite de carga da outra pessoa: mostramos só o que ela tem. */}
+          <p className="text-xs text-muted-foreground mt-0.5">
+            {viewingAs ? `${ativos} contatos ativos` : `${ativos} de ${max} contatos ativos`}
+          </p>
         </div>
         <div className="flex items-center gap-1 bg-muted/30 border border-border rounded-xl p-1">
           <button
@@ -208,7 +174,7 @@ export default function MeusContatos() {
               viewMode === 'kanban' ? 'bg-card text-offwhite shadow-sm border border-border' : 'text-muted-foreground hover:text-foreground',
             )}
           >
-            <IconKanban /> Kanban
+            <IconKanban /> Quadro
           </button>
           <button
             onClick={() => toggleView('lista')}
@@ -222,8 +188,8 @@ export default function MeusContatos() {
         </div>
       </div>
 
-      {/* Barra de capacidade */}
-      <div className="flex gap-1.5 mb-4">
+      {/* Barra de capacidade — só faz sentido com o limite de quem está logado. */}
+      <div className={cn('flex gap-1.5 mb-4', viewingAs && 'hidden')}>
         {Array.from({ length: max }).map((_, i) => (
           <div
             key={i}
@@ -258,36 +224,33 @@ export default function MeusContatos() {
           <div className="w-8 h-8 border-2 border-menta-light border-t-transparent rounded-full animate-spin"/>
         </div>
       ) : viewMode === 'kanban' ? (
-        /* ── Kanban ── */
-        <div className="overflow-x-auto -mx-4 px-4">
-          <div className="flex gap-3 min-w-max pb-4">
-            {FASES_KANBAN.map(fase => {
-              const leads = (contacts ?? []).filter(c => c.fase_pipeline === fase.key && c.status === 'ativo')
-              const [accentBorder, accentText] = fase.accent.split(' ')
-              return (
-                <div key={fase.key} className="w-60 flex-shrink-0 flex flex-col gap-2">
-                  {/* Cabeçalho da coluna */}
-                  <div className={cn('flex items-center justify-between px-3 py-2 rounded-xl border bg-muted/10', accentBorder)}>
-                    <span className={cn('text-xs font-semibold', accentText)}>{fase.label}</span>
-                    <span className={cn('text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-muted/30', accentText)}>
-                      {leads.length}
-                    </span>
-                  </div>
-                  {/* Cards */}
-                  <div className="space-y-2 min-h-[120px]">
-                    {leads.length === 0 ? (
-                      <div className="rounded-xl border border-dashed border-border/40 h-20 flex items-center justify-center">
-                        <p className="text-[10px] text-muted-foreground/50">Nenhuma vida</p>
-                      </div>
-                    ) : leads.map(c => (
-                      <KanbanCard key={c.id} contact={c} onClick={openDrawer} />
-                    ))}
-                  </div>
-                </div>
-              )
-            })}
-          </div>
-        </div>
+        /* ── Quadro da Jornada (as mesmas colunas e prazos do quadro do líder) ── */
+        <QuadroKanban
+          colunas={COLUNAS_JORNADA}
+          contacts={vidasQuadro}
+          nomes={{}}
+          colunaDe={colunaJornada}
+          campos={camposParaColunaJornada}
+          mostrarResponsavel={false}
+          somenteLeitura={!!viewingAs}
+          avisoMovimento="As aulas 2, 3 e 4 avançam pelo check-in da vida ou pela presença registrada na ficha."
+          onAtualizado={recarregar}
+          rodapeCard={c => {
+            const pendentes = aulasSemRegistro(c)
+            if (!pendentes.length) return null
+            return (
+              <div className="rounded-md border border-yellow-400/30 bg-yellow-400/10 px-2 py-1.5 flex flex-wrap items-center gap-1.5 text-[11px] text-yellow-400">
+                <span>Sem registro:</span>
+                {pendentes.map(n => (
+                  <button key={n} onClick={() => setModalPresenca({ contact: c, aula: n })}
+                    className="px-2 py-0.5 rounded border border-yellow-400/40 hover:bg-yellow-400/20 font-semibold">
+                    Aula {n}
+                  </button>
+                ))}
+              </div>
+            )
+          }}
+        />
       ) : !filtered.length ? (
         <div className="text-center py-16 text-muted-foreground text-sm">Nenhum contato encontrado.</div>
       ) : (
@@ -342,6 +305,15 @@ export default function MeusContatos() {
             </tbody>
           </table>
         </div>
+      )}
+
+      {modalPresenca && (
+        <ModalPresenca
+          contact={modalPresenca.contact}
+          aula={modalPresenca.aula}
+          onClose={() => setModalPresenca(null)}
+          onSaved={() => recarregar()}
+        />
       )}
 
       {/* DrawerLead */}

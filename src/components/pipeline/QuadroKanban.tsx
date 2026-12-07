@@ -1,5 +1,5 @@
 import { useMemo, useState, type ReactNode } from 'react'
-import { Search } from 'lucide-react'
+import { ArrowRightLeft, Search } from 'lucide-react'
 import { toast } from 'sonner'
 import { useAuth } from '@/contexts/AuthContext'
 import { cn, getGrupoLabel, getTipoLabel } from '@/lib/utils'
@@ -34,11 +34,16 @@ interface Props<T extends string> {
   acaoColuna?: (id: T) => ReactNode
   /** Conteúdo extra abaixo do card (ex.: aulas sem registro). */
   rodapeCard?: (c: Contact) => ReactNode
+  /** Desligue quando todas as vidas são do mesmo voluntário: o nome vira ruído. */
+  mostrarResponsavel?: boolean
+  /** Quadro sem arrasto (ex.: líder olhando o quadro de um voluntário). */
+  somenteLeitura?: boolean
   onAtualizado: () => void
 }
 
 export function QuadroKanban<T extends string>({
-  colunas, contacts, nomes, colunaDe, campos, avisoMovimento, acaoColuna, rodapeCard, onAtualizado,
+  colunas, contacts, nomes, colunaDe, campos, avisoMovimento, acaoColuna, rodapeCard,
+  mostrarResponsavel = true, somenteLeitura = false, onAtualizado,
 }: Props<T>) {
   const { profile } = useAuth()
   const [busca, setBusca] = useState('')
@@ -47,6 +52,7 @@ export function QuadroKanban<T extends string>({
   const [grupos, setGrupos] = useState<Set<ContactGrupo>>(new Set())
   const [aberto, setAberto] = useState<Contact | null>(null)
   const [arrastando, setArrastando] = useState<Contact | null>(null)
+  const [movendo, setMovendo] = useState<string | null>(null)
   const [sobre, setSobre] = useState<T | null>(null)
 
   const prazoDe = useMemo(() => new Map(colunas.map(c => [c.id, c.prazoDias])), [colunas])
@@ -59,6 +65,10 @@ export function QuadroKanban<T extends string>({
       .sort((a, b) => (nomes[a] ?? '').localeCompare(nomes[b] ?? '')),
     [contacts, nomes],
   )
+
+  const gruposPresentes = useMemo(() => new Set(contacts.map(c => c.grupo)), [contacts])
+  const temSemResponsavel = useMemo(() => contacts.some(c => !c.voluntario_atribuido_id), [contacts])
+  const filtroResp = mostrarResponsavel && (responsaveis.length > 1 || temSemResponsavel)
 
   const visiveis = useMemo(() => {
     const termo = busca.trim().toLowerCase()
@@ -88,10 +98,9 @@ export function QuadroKanban<T extends string>({
   const atrasadas = visiveis.filter(c => prazo(c) === 'atrasada').length
   const semResp = visiveis.filter(c => !c.voluntario_atribuido_id).length
 
-  async function soltar(destino: T) {
-    const c = arrastando
-    setArrastando(null); setSobre(null)
-    if (!c || !profile) return
+  /** Mover por arrasto (mouse) ou pelo botão Mover (toque) caem aqui. */
+  async function levar(c: Contact, destino: T) {
+    if (!profile) return
     const origem = colunaDe(c)
     if (origem === destino) return
     const upd = campos(c, destino)
@@ -106,6 +115,12 @@ export function QuadroKanban<T extends string>({
     }
   }
 
+  async function soltar(destino: T) {
+    const c = arrastando
+    setArrastando(null); setSobre(null)
+    if (c) await levar(c, destino)
+  }
+
   function toggleGrupo(g: ContactGrupo) {
     setGrupos(s => { const n = new Set(s); if (n.has(g)) n.delete(g); else n.add(g); return n })
   }
@@ -116,7 +131,7 @@ export function QuadroKanban<T extends string>({
       <div className="flex gap-5 text-xs text-muted-foreground tabular-nums flex-wrap">
         <span><b className="text-offwhite text-base">{visiveis.length}</b> vidas</span>
         <span><b className="text-red-400 text-base">{atrasadas}</b> passaram do prazo</span>
-        <span><b className="text-offwhite text-base">{semResp}</b> sem responsável</span>
+        {mostrarResponsavel && <span><b className="text-offwhite text-base">{semResp}</b> sem responsável</span>}
       </div>
 
       {/* Filtros */}
@@ -126,17 +141,21 @@ export function QuadroKanban<T extends string>({
           <input className="zion-input pl-8 text-sm w-full" placeholder="Buscar por nome ou telefone…"
             value={busca} onChange={e => setBusca(e.target.value)} />
         </div>
-        <select className="zion-input text-sm" value={resp} onChange={e => setResp(e.target.value)} aria-label="Responsável">
-          <option value="">Todos os responsáveis</option>
-          <option value={SEM}>Sem responsável</option>
-          {responsaveis.map(id => <option key={id} value={id}>{nomes[id] ?? 'Sem nome'}</option>)}
-        </select>
-        <select className="zion-input text-sm" value={cad} onChange={e => setCad(e.target.value)} aria-label="Cadastrado por">
-          <option value="">Cadastrado por: todos</option>
-          {cadastrantes.map(n => <option key={n} value={n}>{n}</option>)}
-        </select>
+        {filtroResp && (
+          <select className="zion-input text-sm" value={resp} onChange={e => setResp(e.target.value)} aria-label="Responsável">
+            <option value="">Todos os responsáveis</option>
+            <option value={SEM}>Sem responsável</option>
+            {responsaveis.map(id => <option key={id} value={id}>{nomes[id] ?? 'Sem nome'}</option>)}
+          </select>
+        )}
+        {cadastrantes.length > 1 && (
+          <select className="zion-input text-sm" value={cad} onChange={e => setCad(e.target.value)} aria-label="Cadastrado por">
+            <option value="">Cadastrado por: todos</option>
+            {cadastrantes.map(n => <option key={n} value={n}>{n}</option>)}
+          </select>
+        )}
         <div className="flex gap-1.5 flex-wrap">
-          {GRUPOS.map(g => (
+          {gruposPresentes.size > 1 && GRUPOS.filter(g => gruposPresentes.has(g)).map(g => (
             <button key={g} onClick={() => toggleGrupo(g)} aria-pressed={grupos.has(g)}
               className={cn('text-xs px-3 py-1.5 rounded-lg border font-medium transition-all',
                 grupos.has(g) ? 'bg-menta-light/15 border-menta-light/40 text-menta-light'
@@ -178,7 +197,7 @@ export function QuadroKanban<T extends string>({
                   const responsavel = c.voluntario_atribuido_id ? nomes[c.voluntario_atribuido_id] : null
                   return (
                     <div key={c.id} className="flex flex-col gap-1">
-                    <button draggable
+                    <button draggable={!somenteLeitura}
                       onDragStart={e => { setArrastando(c); e.dataTransfer.effectAllowed = 'move' }}
                       onDragEnd={() => { setArrastando(null); setSobre(null) }}
                       onClick={() => setAberto(c)}
@@ -189,13 +208,39 @@ export function QuadroKanban<T extends string>({
                       </div>
                       <span className="text-[11px] text-muted-foreground">{getTipoLabel(c.tipo)}</span>
                       <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
-                        <span className={cn('truncate flex-1', !responsavel && 'text-yellow-400/80')}>
-                          {responsavel ?? 'Sem responsável'}
-                        </span>
-                        <span className={cn('font-semibold tabular-nums', COR_PRAZO[p])} title="Dias nesta etapa">{dias}d</span>
+                        {mostrarResponsavel && (
+                          <span className={cn('truncate flex-1', !responsavel && 'text-yellow-400/80')}>
+                            {responsavel ?? 'Sem responsável'}
+                          </span>
+                        )}
+                        <span className={cn('font-semibold tabular-nums ml-auto', COR_PRAZO[p])} title="Dias nesta etapa">{dias}d</span>
                       </div>
                     </button>
                     {rodapeCard?.(c)}
+                    {!somenteLeitura && (() => {
+                      const destinos = colunas.filter(x => x.id !== col.id && campos(c, x.id))
+                      if (!destinos.length) return null
+                      const aberto = movendo === c.id
+                      return (
+                        <>
+                          <button onClick={() => setMovendo(m => (m === c.id ? null : c.id))} aria-expanded={aberto}
+                            className={cn('self-end flex items-center gap-1 text-[11px] px-1.5 py-0.5 rounded transition-colors',
+                              aberto ? 'text-menta-light' : 'text-muted-foreground hover:text-menta-light')}>
+                            <ArrowRightLeft size={11} /> Mover
+                          </button>
+                          {aberto && (
+                            <div className="rounded-md border border-border bg-card p-1.5 flex flex-wrap gap-1">
+                              {destinos.map(x => (
+                                <button key={x.id} onClick={() => { setMovendo(null); levar(c, x.id) }}
+                                  className="text-[11px] px-2 py-1 rounded border border-border text-muted-foreground hover:border-menta-light hover:text-menta-light transition-colors">
+                                  {x.nome}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                        </>
+                      )
+                    })()}
                     </div>
                   )
                 })}
